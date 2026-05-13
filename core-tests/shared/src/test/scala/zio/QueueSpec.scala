@@ -476,6 +476,61 @@ object QueueSpec extends ZIOBaseSpec {
         res    <- f.join.sandbox.either
       } yield assert(res)(isLeft(equalTo(Cause.interrupt(selfId))))
     },
+    test("shutdownCause returns buffered values and fails future interactions with the supplied cause") {
+      val error = new RuntimeException("queue failed")
+      val cause = Cause.die(error)
+
+      for {
+        queue     <- Queue.bounded[Int](3)
+        _         <- queue.offerAll(List(1, 2, 3))
+        buffered  <- queue.shutdownCause(cause)
+        takeExit  <- queue.take.sandbox.either
+        offerExit <- queue.offer(4).sandbox.either
+      } yield assert(buffered)(equalTo(Chunk(1, 2, 3))) &&
+        assert(takeExit)(isLeft(equalTo(cause))) &&
+        assert(offerExit)(isLeft(equalTo(cause)))
+    },
+    test("shutdownCause fails a suspended taker with the supplied cause") {
+      val error = new RuntimeException("queue failed")
+      val cause = Cause.die(error)
+
+      for {
+        queue    <- Queue.bounded[Int](1)
+        taker    <- queue.take.fork
+        _        <- waitForSize(queue, -1)
+        buffered <- queue.shutdownCause(cause)
+        result   <- taker.join.sandbox.either
+      } yield assert(buffered)(isEmpty) &&
+        assert(result)(isLeft(equalTo(cause)))
+    },
+    test("shutdownCause fails a suspended offer with the supplied cause") {
+      val error = new RuntimeException("queue failed")
+      val cause = Cause.die(error)
+
+      for {
+        queue    <- Queue.bounded[Int](2)
+        _        <- queue.offerAll(List(1, 2))
+        offerer  <- queue.offer(3).fork
+        _        <- waitForSize(queue, 3)
+        buffered <- queue.shutdownCause(cause)
+        result   <- offerer.join.sandbox.either
+      } yield assert(buffered)(equalTo(Chunk(1, 2))) &&
+        assert(result)(isLeft(equalTo(cause)))
+    },
+    test("shutdownCause uses the first shutdown cause for later shutdownCause calls") {
+      val firstError  = new RuntimeException("queue failed first")
+      val secondError = new RuntimeException("queue failed second")
+      val firstCause  = Cause.die(firstError)
+      val secondCause = Cause.die(secondError)
+
+      for {
+        queue    <- Queue.bounded[Int](2)
+        _        <- queue.offerAll(List(1, 2))
+        buffered <- queue.shutdownCause(firstCause)
+        result   <- queue.shutdownCause(secondCause).sandbox.either
+      } yield assert(buffered)(equalTo(Chunk(1, 2))) &&
+        assert(result)(isLeft(equalTo(firstCause)))
+    },
     test("shutdown with offer") {
       for {
         selfId <- ZIO.fiberId

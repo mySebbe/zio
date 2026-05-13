@@ -5873,6 +5873,17 @@ object ZStreamSpec extends ZIOBaseSpec {
                           .take(3)
                           .runCollect
             } yield result)(forall(hasSize(isLessThanEqualTo(2))))
+          },
+          test("propagates shutdownCause") {
+            val error = new RuntimeException("queue failed")
+            val cause = Cause.die(error)
+
+            assertZIO(for {
+              queue  <- Queue.unbounded[Int]
+              fiber  <- ZStream.fromQueue(queue).runCollect.sandbox.either.fork
+              _      <- queue.shutdownCause(cause)
+              result <- fiber.join
+            } yield result)(isLeft(equalTo(cause)))
           }
         ),
         test("fromTQueue") {
